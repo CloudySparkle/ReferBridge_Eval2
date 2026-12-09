@@ -59,6 +59,29 @@ export default function Topbar({ eyebrow = 'HOSPITAL REFERRAL NETWORK', title = 
 
         <div className="topbar-quick-actions" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           {rightContent}
+          <button
+            type="button"
+            className="topbar-mic-btn"
+            onClick={() => window.dispatchEvent(new CustomEvent('referbridge:open-voice-copilot'))}
+            title="Ask AI Copilot by voice"
+            aria-label="Voice Assistant"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 12px',
+              borderRadius: 12,
+              border: '1px solid rgba(56,198,232,0.25)',
+              background: 'rgba(8,24,40,0.75)',
+              color: '#e2e8f0',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            <span>🎙️</span>
+            <span>Speak</span>
+          </button>
           <NotificationCenter />
 
           <div

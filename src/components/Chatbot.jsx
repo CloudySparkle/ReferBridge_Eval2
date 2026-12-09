@@ -17,8 +17,10 @@ export default function Chatbot() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [listening, setListening] = useState(false);
+  const [voiceLang, setVoiceLang] = useState('en-IN');
   const [suggestions, setSuggestions] = useState(DEFAULT_SUGGESTIONS);
   const messagesEndRef = useRef(null);
+  const recognitionRef = useRef(null);
 
   useEffect(() => {
     aiService.getHistory().then((hist) => {
@@ -107,26 +109,93 @@ export default function Chatbot() {
     navigator.clipboard?.writeText(text);
   };
 
-  const toggleVoice = () => {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setErrorMsg('Voice input is not supported in this browser.');
-      return;
-    }
-    const rec = new SpeechRec();
-    rec.lang = 'en-IN';
-    rec.interimResults = false;
-    setListening(true);
-    rec.onresult = (e) => {
-      const transcript = e.results?.[0]?.[0]?.transcript || '';
-      if (transcript) {
-        setInput(transcript);
-        sendMessage(transcript);
+  useEffect(() => {
+    const onOpenVoice = () => {
+      setIsOpen(true);
+      setTimeout(() => toggleVoice(), 150);
+    };
+    window.addEventListener('referbridge:open-voice-copilot', onOpenVoice);
+    return () => {
+      window.removeEventListener('referbridge:open-voice-copilot', onOpenVoice);
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch {}
       }
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
-    rec.start();
+  }, [voiceLang]);
+
+  const toggleVoice = () => {
+    setErrorMsg('');
+    if (listening && recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch {}
+      setListening(false);
+      return;
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setErrorMsg('Voice input requires Chrome, Edge, or Safari with Web Speech API support.');
+      return;
+    }
+
+    if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+      setErrorMsg('Microphone access requires HTTPS or localhost.');
+      return;
+    }
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = voiceLang;
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      recognitionRef.current = rec;
+
+      let finalTranscript = '';
+
+      rec.onstart = () => {
+        setListening(true);
+      };
+
+      rec.onresult = (e) => {
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const t = e.results[i][0]?.transcript || '';
+          if (e.results[i].isFinal) {
+            finalTranscript += t;
+          } else {
+            interim += t;
+          }
+        }
+        const combined = (finalTranscript || interim).trim();
+        if (combined) setInput(combined);
+      };
+
+      rec.onerror = (e) => {
+        setListening(false);
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          setErrorMsg('Microphone permission denied. Allow mic access in browser site settings.');
+        } else if (e.error === 'no-speech') {
+          setErrorMsg('No speech detected. Please speak clearly near the mic.');
+        } else if (e.error === 'network') {
+          setErrorMsg('Speech recognition network error. Check internet connection.');
+        } else {
+          setErrorMsg(`Voice input error: ${e.error}`);
+        }
+      };
+
+      rec.onend = () => {
+        setListening(false);
+        recognitionRef.current = null;
+        if (finalTranscript.trim()) {
+          sendMessage(finalTranscript.trim());
+        }
+      };
+
+      rec.start();
+    } catch (err) {
+      setListening(false);
+      setErrorMsg(err.message || 'Could not start microphone.');
+    }
   };
 
   return (
@@ -273,19 +342,37 @@ export default function Chatbot() {
           >
             <button
               type="button"
+              onClick={() => setVoiceLang((l) => (l === 'en-IN' ? 'hi-IN' : 'en-IN'))}
+              title="Switch Voice Language (English / Hindi)"
+              style={{
+                padding: '0 8px',
+                height: 36,
+                borderRadius: 10,
+                border: '1px solid rgba(148,163,184,0.25)',
+                background: 'rgba(15,23,42,0.8)',
+                color: '#22c8ff',
+                fontSize: 10,
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              {voiceLang === 'en-IN' ? 'EN' : 'HI'}
+            </button>
+            <button
+              type="button"
               onClick={toggleVoice}
-              title="Voice Input (English / Hindi)"
+              title={listening ? 'Stop Listening' : `Voice Input (${voiceLang === 'en-IN' ? 'English' : 'Hindi'})`}
               style={{
                 width: 36,
                 height: 36,
                 borderRadius: 10,
-                border: '1px solid rgba(148,163,184,0.25)',
-                background: listening ? '#ef4444' : 'transparent',
+                border: listening ? '1px solid #ef4444' : '1px solid rgba(148,163,184,0.25)',
+                background: listening ? 'rgba(239,68,68,0.25)' : 'transparent',
                 color: '#fff',
                 cursor: 'pointer'
               }}
             >
-              🎙️
+              {listening ? '⏹️' : '🎙️'}
             </button>
             <input
               type="text"
