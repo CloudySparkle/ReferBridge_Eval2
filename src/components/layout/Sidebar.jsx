@@ -41,11 +41,15 @@ export default function Sidebar() {
       </NavLink>
 
       <nav>
-        {/* Legacy Home landing hub */}
-        <a href="home.html" className="nav-link" data-tooltip="Home">
+        {/* Migrated React Home Hub */}
+        <NavLink
+          to="/home"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Home"
+        >
           <span className="nav-icon">🏠</span>
           <span>Home</span>
-        </a>
+        </NavLink>
 
         {/* Migrated React Dashboard */}
         <NavLink
@@ -97,21 +101,35 @@ export default function Sidebar() {
           <span>Incoming Requests</span>
         </NavLink>
 
-        {/* Legacy sub-pages */}
-        <a href="beds.html" className="nav-link" data-tooltip="Bed Management">
+        {/* Migrated React Bed Management */}
+        <NavLink
+          to="/beds"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Bed Management"
+        >
           <span className="nav-icon">🛏️</span>
           <span>Bed Management</span>
-        </a>
+        </NavLink>
 
-        <a href="profile.html" className="nav-link" data-tooltip="Hospital Profile">
+        {/* Migrated React Hospital Profile */}
+        <NavLink
+          to="/profile"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Hospital Profile"
+        >
           <span className="nav-icon">🏥</span>
           <span>Hospital Profile</span>
-        </a>
+        </NavLink>
 
-        <a href="analytics.html" className="nav-link" data-tooltip="Analytics">
+        {/* Migrated React Analytics */}
+        <NavLink
+          to="/analytics"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Analytics"
+        >
           <span className="nav-icon">📈</span>
           <span>Analytics</span>
-        </a>
+        </NavLink>
       </nav>
 
       <div className="side-bottom">

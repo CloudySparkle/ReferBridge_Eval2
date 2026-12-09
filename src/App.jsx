@@ -7,11 +7,16 @@ import { ToastProvider } from './context/ToastContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import AppLayout from './components/layout/AppLayout';
 import Login from './pages/Login';
+import Signup from './pages/Signup';
+import Home from './pages/Home';
 import Dashboard from './pages/Dashboard';
 import HospitalNetwork from './pages/HospitalNetwork';
+import HospitalMap from './pages/HospitalMap';
+import BedManagement from './pages/BedManagement';
 import PatientRecords from './pages/PatientRecords';
 import ReferralRequests from './pages/ReferralRequests';
-import HospitalMap from './pages/HospitalMap';
+import HospitalProfile from './pages/HospitalProfile';
+import Analytics from './pages/Analytics';
 
 export default function App() {
   return (
@@ -20,8 +25,9 @@ export default function App() {
         <AuthProvider>
           <HashRouter>
             <Routes>
-              {/* Public Login & Register Route */}
+              {/* Public Login & Register Routes */}
               <Route path="/login" element={<Login />} />
+              <Route path="/signup" element={<Signup />} />
 
               {/* Protected Application Routes */}
               <Route
@@ -33,11 +39,15 @@ export default function App() {
                 }
               >
                 <Route index element={<Navigate to="/dashboard" replace />} />
+                <Route path="home" element={<Home />} />
                 <Route path="dashboard" element={<Dashboard />} />
                 <Route path="network" element={<HospitalNetwork />} />
                 <Route path="map" element={<HospitalMap />} />
+                <Route path="beds" element={<BedManagement />} />
                 <Route path="patients" element={<PatientRecords />} />
                 <Route path="requests" element={<ReferralRequests />} />
+                <Route path="profile" element={<HospitalProfile />} />
+                <Route path="analytics" element={<Analytics />} />
               </Route>
 
               {/* Catch-all */}
