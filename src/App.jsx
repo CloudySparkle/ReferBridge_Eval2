@@ -17,6 +17,9 @@ import PatientRecords from './pages/PatientRecords';
 import ReferralRequests from './pages/ReferralRequests';
 import HospitalProfile from './pages/HospitalProfile';
 import Analytics from './pages/Analytics';
+import TransferTracking from './pages/TransferTracking';
+import AmbulanceTracking from './pages/AmbulanceTracking';
+import DriverDashboard from './pages/DriverDashboard';
 
 export default function App() {
   return (
@@ -46,6 +49,9 @@ export default function App() {
                 <Route path="beds" element={<BedManagement />} />
                 <Route path="patients" element={<PatientRecords />} />
                 <Route path="requests" element={<ReferralRequests />} />
+                <Route path="transfers" element={<TransferTracking />} />
+                <Route path="ambulances" element={<AmbulanceTracking />} />
+                <Route path="driver" element={<DriverDashboard />} />
                 <Route path="profile" element={<HospitalProfile />} />
                 <Route path="analytics" element={<Analytics />} />
               </Route>

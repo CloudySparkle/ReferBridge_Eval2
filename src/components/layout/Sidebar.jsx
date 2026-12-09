@@ -101,6 +101,36 @@ export default function Sidebar() {
           <span>Incoming Requests</span>
         </NavLink>
 
+        {/* Live Transfer Tracking */}
+        <NavLink
+          to="/transfers"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Transfer Tracking"
+        >
+          <span className="nav-icon">🔄</span>
+          <span>Transfer Tracking</span>
+        </NavLink>
+
+        {/* Live Ambulance GPS */}
+        <NavLink
+          to="/ambulances"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Ambulance GPS"
+        >
+          <span className="nav-icon">🚑</span>
+          <span>Ambulance GPS</span>
+        </NavLink>
+
+        {/* Driver Dashboard */}
+        <NavLink
+          to="/driver"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Driver Portal"
+        >
+          <span className="nav-icon">🧑‍✈️</span>
+          <span>Driver Portal</span>
+        </NavLink>
+
         {/* Migrated React Bed Management */}
         <NavLink
           to="/beds"

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { isSupabaseConfigured } from '../../lib/supabaseClient';
+import NotificationCenter from '../notifications/NotificationCenter';
 
 export default function Topbar({ eyebrow = 'HOSPITAL REFERRAL NETWORK', title = 'Dashboard', rightContent = null }) {
   const { profile, user, isDemoMode } = useAuth();
@@ -58,6 +59,7 @@ export default function Topbar({ eyebrow = 'HOSPITAL REFERRAL NETWORK', title = 
 
         <div className="topbar-quick-actions" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           {rightContent}
+          <NotificationCenter />
 
           <div
             className="admin-chip"
