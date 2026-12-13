@@ -73,6 +73,17 @@ export default function ReferralRequests() {
     loadData();
   }, [location.state]);
 
+  useEffect(() => {
+    if (!isCreateModalOpen) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setIsCreateModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isCreateModalOpen]);
+
   // Status Counts
   const counts = useMemo(() => {
     const c = { All: referrals.length, Pending: 0, Accepted: 0, Rejected: 0, Cancelled: 0 };
@@ -644,6 +655,9 @@ export default function ReferralRequests() {
         {/* Create Outbound Referral Modal */}
         {isCreateModalOpen && (
           <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsCreateModalOpen(false);
+            }}
             style={{
               position: 'fixed',
               inset: 0,
@@ -653,34 +667,53 @@ export default function ReferralRequests() {
               alignItems: 'center',
               justifyContent: 'center',
               zIndex: 9999,
-              padding: 20
+              padding: 20,
+              overflowY: 'auto'
             }}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="create-referral-modal-title"
+              onClick={(e) => e.stopPropagation()}
               style={{
                 width: '100%',
                 maxWidth: 540,
+                maxHeight: 'calc(100vh - 40px)',
+                display: 'flex',
+                flexDirection: 'column',
                 background: 'var(--rb-panel-solid, #0a2133)',
                 border: '1px solid var(--rb-border)',
                 borderRadius: 16,
-                padding: 28,
-                boxShadow: '0 25px 60px rgba(0,0,0,0.6)'
+                boxShadow: '0 25px 60px rgba(0,0,0,0.6)',
+                overflow: 'hidden'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-                <h3 style={{ margin: 0, fontSize: 18, color: '#fff' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '20px 28px 16px',
+                  borderBottom: '1px solid var(--rb-border)',
+                  flexShrink: 0
+                }}
+              >
+                <h3 id="create-referral-modal-title" style={{ margin: 0, fontSize: 18, color: '#fff' }}>
                   Dispatch Outbound Referral Transfer
                 </h3>
                 <button
                   type="button"
+                  aria-label="Close modal"
                   onClick={() => setIsCreateModalOpen(false)}
-                  style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 20, cursor: 'pointer' }}
+                  style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 22, lineHeight: 1, cursor: 'pointer' }}
                 >
                   ×
                 </button>
               </div>
 
-              <form onSubmit={handleCreateSubmit}>
+              <form onSubmit={handleCreateSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+                <div style={{ padding: '18px 28px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ display: 'block', fontSize: 12, color: 'var(--rb-text-muted)', marginBottom: 4 }}>
                     Select Patient Case *
@@ -830,7 +863,7 @@ export default function ReferralRequests() {
                   />
                 </div>
 
-                <div style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 4 }}>
                   <label style={{ display: 'block', fontSize: 12, color: 'var(--rb-text-muted)', marginBottom: 4 }}>
                     Physician Handover Notes
                   </label>
@@ -851,8 +884,18 @@ export default function ReferralRequests() {
                     }}
                   />
                 </div>
+                </div>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'flex-end',
+                    gap: 10,
+                    padding: '14px 28px 20px',
+                    borderTop: '1px solid var(--rb-border)',
+                    flexShrink: 0
+                  }}
+                >
                   <button
                     type="button"
                     onClick={() => setIsCreateModalOpen(false)}

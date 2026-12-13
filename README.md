@@ -164,3 +164,9 @@ node tests/eval_tests.mjs
 3. **Hospital Network Dynamic Directory**: Database retrieval, new facility registration, capacity updates, and sorting.
 4. **Patient Records Clinical Registry**: Record retrieval, patient creation with validation, and medical history updates.
 5. **Referral Requests & Status Lifecycle**: Queue retrieval, outbound referral creation, and status transitions (`Pending` ➔ `Accepted` ➔ `Cancelled`).
+
+---
+## Update: fully React (JSX) structure
+All legacy vanilla pages (`*.html` + page `.js` files) were removed — every page now lives in `src/pages/*.jsx`.
+Stylesheets are in `src/styles/`, static assets in `public/assets/`. The only `.js` files left are non-UI
+logic modules (`src/services`, `src/store`, `src/lib`) and the Vite config files.
