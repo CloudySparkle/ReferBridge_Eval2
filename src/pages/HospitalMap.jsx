@@ -1,631 +1,460 @@
-import React, { useEffect, useRef, useState, useMemo } from 'react';
-import { useSelector, useDispatch } from 'react-redux';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import Topbar from '../components/layout/Topbar';
+import TurnByTurnPanel from '../components/maps/TurnByTurnPanel';
+import useNavigation from '../components/maps/useNavigation';
+import { hospitalService } from '../services/hospitalService';
 import {
-  setActiveCity,
-  setSelectedHospitalPin,
-  setPatientOrigin,
-  setDestinationHospital,
-  calculateRouteStats,
-  setMapFilterSpecialty,
-  setMapFilterCategory
-} from '../store/slices/mapSlice';
+  getCurrentPosition, getLocationPermissionState, explainGeoError, reverseGeocode, searchPlace,
+  getDistanceMatrix, formatDistance, formatDuration, etaClock, haversineMeters, pointAtAlong, watchPosition, clearWatch
+} from '../services/geoService';
 import { useToast } from '../context/ToastContext';
 
+const CITY_VIEW = [30.7333, 76.7794];
+
+const card = {
+  padding: 14, borderRadius: 12, background: 'var(--rb-panel-solid, #0a2133)', border: '1px solid var(--rb-border, #1e3a5f)'
+};
+const field = {
+  padding: '8px 12px', borderRadius: 8, border: '1px solid var(--rb-border)', background: 'rgba(0,0,0,0.2)',
+  color: 'var(--rb-text-main, #fff)', fontSize: 13
+};
+
+function statusOf(h) {
+  if ((h.available_beds || 0) === 0) return { label: 'Full', color: '#ef4444' };
+  if ((h.available_beds || 0) < 15 || (h.icu_beds_available || 0) === 0) return { label: 'Limited', color: '#f59e0b' };
+  return { label: 'Available', color: '#10b981' };
+}
+
 export default function HospitalMap() {
-  const dispatch = useDispatch();
   const { showToast } = useToast();
 
-  const hospitals = useSelector((state) => state.hospitals.hospitals);
-  const activeCity = useSelector((state) => state.map.activeCity);
-  const patientOrigin = useSelector((state) => state.map.patientOrigin);
-  const destinationHospital = useSelector((state) => state.map.destinationHospital);
-  const routeStats = useSelector((state) => state.map.routeStats);
-  const mapFilterSpecialty = useSelector((state) => state.map.mapFilterSpecialty);
-  const mapFilterCategory = useSelector((state) => state.map.mapFilterCategory);
+  const [hospitals, setHospitals] = useState([]);
+  const [userPos, setUserPos] = useState(null);          // {lat,lng,accuracy}
+  const [userLabel, setUserLabel] = useState('');
+  const [permission, setPermission] = useState('checking'); // checking | granted | prompt | denied | unsupported
+  const [locating, setLocating] = useState(false);
+  const [locError, setLocError] = useState('');
+  const [distances, setDistances] = useState({});        // hospitalId -> {distanceM,durationMin,source}
+  const [loadingDist, setLoadingDist] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [demoSpeed, setDemoSpeed] = useState(10);
 
-  const [mapLoaded, setMapLoaded] = useState(false);
-  const [selectedHospitalForModal, setSelectedHospitalForModal] = useState(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [city, setCity] = useState('All');
+  const [category, setCategory] = useState('All');
+  const [specialty, setSpecialty] = useState('All');
+  const [query, setQuery] = useState('');
+  const [placeQuery, setPlaceQuery] = useState('');
+  const [placeResults, setPlaceResults] = useState([]);
 
-  const mapContainerRef = useRef(null);
-  const leafletMapRef = useRef(null);
-  const markersLayerRef = useRef(null);
-  const routeLayerRef = useRef(null);
+  const mapEl = useRef(null);
+  const mapRef = useRef(null);
+  const hospLayer = useRef(null);
+  const routeLayer = useRef(null);
+  const userMarker = useRef(null);
+  const vehicleMarker = useRef(null);
+  const remainingLine = useRef(null);
+  const lastDistOrigin = useRef(null);
 
-  // Filtered hospitals
-  const filteredHospitals = useMemo(() => {
-    return hospitals.filter((h) => {
-      const matchCity = activeCity === 'All' || h.city === activeCity;
-      const matchCategory = mapFilterCategory === 'All' || h.category === mapFilterCategory;
-      const matchSpecialty =
-        mapFilterSpecialty === 'All' ||
-        h.specialties.some((s) =>
-          s.toLowerCase().includes(mapFilterSpecialty.toLowerCase())
-        );
-      const matchQuery =
-        !searchQuery ||
-        h.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        h.location.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        h.specialties.some((s) => s.toLowerCase().includes(searchQuery.toLowerCase()));
+  const navApi = useNavigation({
+    onPosition: (p) => {
+      // while navigating, the "user" is the moving vehicle
+      if (vehicleMarker.current) vehicleMarker.current.setLatLng([p.lat, p.lng]);
+    }
+  });
+  const { route, nav, active, voiceOn, setVoiceOn, prepare, start, stop, clear, position: navPos, error: navError } = navApi;
 
-      return matchCity && matchCategory && matchSpecialty && matchQuery;
-    });
-  }, [hospitals, activeCity, mapFilterCategory, mapFilterSpecialty, searchQuery]);
-
-  // Load Leaflet dynamically if not loaded
+  /* ───────── load hospitals ───────── */
   useEffect(() => {
-    let isMounted = true;
-
-    const loadLeafletAssets = async () => {
-      // Check if Leaflet CSS already in head
-      if (!document.getElementById('leaflet-css')) {
-        const link = document.createElement('link');
-        link.id = 'leaflet-css';
-        link.rel = 'stylesheet';
-        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-        document.head.appendChild(link);
-      }
-
-      // Check if L is loaded
-      if (typeof window.L === 'undefined') {
-        const script = document.createElement('script');
-        script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-        script.onload = () => {
-          if (isMounted) setMapLoaded(true);
-        };
-        document.body.appendChild(script);
-      } else {
-        if (isMounted) setMapLoaded(true);
-      }
-    };
-
-    loadLeafletAssets();
-
-    return () => {
-      isMounted = false;
-      if (leafletMapRef.current) {
-        leafletMapRef.current.remove();
-        leafletMapRef.current = null;
-      }
-    };
+    hospitalService.getHospitals().then((list) => setHospitals(list.filter((h) => h.latitude != null)));
   }, []);
 
-  // Initialize Map
+  /* ───────── map init ───────── */
   useEffect(() => {
-    if (!mapLoaded || !mapContainerRef.current || leafletMapRef.current) return;
-
-    const L = window.L;
-    if (!L) return;
-
-    // Center on Chandigarh region by default
-    const map = L.map(mapContainerRef.current, {
-      center: [30.7333, 76.7794],
-      zoom: 12,
-      zoomControl: true
-    });
-
-    // OpenStreetMap free tile layer
+    if (!mapEl.current || mapRef.current) return;
+    const map = L.map(mapEl.current, { center: CITY_VIEW, zoom: 11, zoomControl: true });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '© OpenStreetMap contributors | ReferBridge Healthcare Network'
+      maxZoom: 19, attribution: '© OpenStreetMap contributors'
     }).addTo(map);
+    hospLayer.current = L.layerGroup().addTo(map);
+    routeLayer.current = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    setTimeout(() => map.invalidateSize(), 200);
+    return () => { map.remove(); mapRef.current = null; };
+  }, []);
 
-    markersLayerRef.current = L.layerGroup().addTo(map);
-    routeLayerRef.current = L.layerGroup().addTo(map);
-
-    leafletMapRef.current = map;
-
-    // Click on map to relocate patient
-    map.on('click', (e) => {
-      const { lat, lng } = e.latlng;
-      dispatch(
-        setPatientOrigin({
-          name: `Custom Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
-          lat,
-          lng
-        })
-      );
-      showToast(`Patient pickup location updated!`, 'info', '📍');
-    });
-  }, [mapLoaded, dispatch, showToast]);
-
-  // Update Markers and View when filters or activeCity changes
-  useEffect(() => {
-    const map = leafletMapRef.current;
-    const L = window.L;
-    if (!map || !L || !markersLayerRef.current) return;
-
-    markersLayerRef.current.clearLayers();
-
-    // Add Patient Marker
-    if (patientOrigin) {
-      const patientIcon = L.divIcon({
-        className: 'patient-custom-pin',
-        html: `
-          <div style="background:#ff3366; width:34px; height:34px; border-radius:50%; border:3px solid #fff; box-shadow:0 0 16px rgba(255,51,102,0.8); display:flex; align-items:center; justify-content:center; color:#fff; font-size:16px;">
-            🚨
-          </div>
-        `,
-        iconSize: [34, 34],
-        iconAnchor: [17, 17]
-      });
-
-      const pMarker = L.marker([patientOrigin.lat, patientOrigin.lng], {
-        icon: patientIcon
-      }).addTo(markersLayerRef.current);
-
-      pMarker.bindPopup(`
-        <div style="font-family:sans-serif; min-width:180px;">
-          <b style="color:#ff3366;">🚨 Patient Emergency Origin</b>
-          <p style="margin:4px 0 0; font-size:12px; color:#555;">${patientOrigin.name}</p>
-        </div>
-      `);
+  /* ───────── location permission + position ───────── */
+  const locate = useCallback(async () => {
+    setLocating(true);
+    setLocError('');
+    try {
+      const p = await getCurrentPosition();
+      setUserPos(p);
+      setPermission('granted');
+      showToast('Location detected — measuring real road distances', 'success', '📍');
+      reverseGeocode(p.lat, p.lng).then(setUserLabel);
+      mapRef.current?.setView([p.lat, p.lng], 13);
+    } catch (e) {
+      setLocError(explainGeoError(e));
+      setPermission(e?.code === 1 ? 'denied' : e?.code === 0 ? 'unsupported' : 'prompt');
+    } finally {
+      setLocating(false);
     }
+  }, [showToast]);
 
-    // Add Hospital Markers
-    const bounds = [];
-    if (patientOrigin) bounds.push([patientOrigin.lat, patientOrigin.lng]);
+  useEffect(() => {
+    let alive = true;
+    getLocationPermissionState().then((s) => {
+      if (!alive) return;
+      setPermission(s === 'unsupported' ? 'unsupported' : s);
+      if (s !== 'denied' && s !== 'unsupported') locate(); // triggers the browser's "Allow location?" popup
+    });
+    return () => { alive = false; };
+  }, [locate]);
 
-    filteredHospitals.forEach((h) => {
-      const isGovt = h.category === 'Government' || h.type === 'Govt';
-      const isFull = h.status === 'Full';
-      const isAvailable = h.status === 'Available';
-      
-      const pinColor = isFull ? '#ef4444' : isAvailable ? '#10b981' : '#f59e0b';
-      const badgeText = isGovt ? 'GOVT' : 'PVT';
-      const badgeBg = isGovt ? '#0284c7' : '#8b5cf6';
+  // keep position fresh while the page is open (not while navigating — nav owns the position then)
+  useEffect(() => {
+    if (permission !== 'granted' || active) return undefined;
+    const id = watchPosition((p) => {
+      setUserPos((prev) => (!prev || haversineMeters(prev, p) > 150 ? p : prev));
+    }, () => {});
+    return () => clearWatch(id);
+  }, [permission, active]);
 
-      const customIcon = L.divIcon({
+  const setManualOrigin = (lat, lng, label) => {
+    setUserPos({ lat, lng, accuracy: 0, manual: true });
+    setUserLabel(label || `${lat.toFixed(4)}, ${lng.toFixed(4)}`);
+    mapRef.current?.setView([lat, lng], 13);
+    if (!label) reverseGeocode(lat, lng).then(setUserLabel);
+  };
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return undefined;
+    const onClick = (e) => {
+      if (active) return;
+      setManualOrigin(e.latlng.lat, e.latlng.lng);
+      showToast('Pickup / start point moved to the clicked spot', 'info', '📍');
+    };
+    map.on('click', onClick);
+    return () => map.off('click', onClick);
+  }, [active, showToast]);
+
+  /* ───────── real road distance from the user to every hospital ───────── */
+  useEffect(() => {
+    if (!userPos || !hospitals.length || active) return;
+    if (lastDistOrigin.current && haversineMeters(lastDistOrigin.current, userPos) < 200) return;
+    lastDistOrigin.current = { lat: userPos.lat, lng: userPos.lng };
+    let alive = true;
+    setLoadingDist(true);
+    getDistanceMatrix(userPos, hospitals.map((h) => ({ lat: h.latitude, lng: h.longitude }))).then((rows) => {
+      if (!alive) return;
+      const map = {};
+      hospitals.forEach((h, i) => { map[h.id] = rows[i]; });
+      setDistances(map);
+      setLoadingDist(false);
+    });
+    return () => { alive = false; };
+  }, [userPos, hospitals, active]);
+
+  /* ───────── filters + sorting (nearest first) ───────── */
+  const cities = useMemo(() => ['All', ...Array.from(new Set(hospitals.map((h) => h.city).filter(Boolean)))], [hospitals]);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return hospitals
+      .filter((h) => (city === 'All' || h.city === city))
+      .filter((h) => (category === 'All' || h.category === category))
+      .filter((h) => specialty === 'All' || (h.specialties || []).some((s) => s.toLowerCase().includes(specialty.toLowerCase())))
+      .filter((h) => !q || h.name.toLowerCase().includes(q) || (h.address || '').toLowerCase().includes(q) || (h.specialties || []).some((s) => s.toLowerCase().includes(q)))
+      .map((h) => ({ h, d: distances[h.id] }))
+      .sort((a, b) => (a.d && b.d ? a.d.distanceM - b.d.distanceM : a.d ? -1 : b.d ? 1 : 0));
+  }, [hospitals, city, category, specialty, query, distances]);
+
+  const selected = hospitals.find((h) => h.id === selectedId) || null;
+
+  /* ───────── markers ───────── */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !hospLayer.current) return;
+    hospLayer.current.clearLayers();
+    shown.forEach(({ h, d }, idx) => {
+      const st = statusOf(h);
+      const nearest = userPos && d && idx === 0;
+      const icon = L.divIcon({
         className: 'hospital-map-pin',
-        html: `
-          <div style="position:relative; width:38px; height:38px; background:${pinColor}; border:2.5px solid #fff; border-radius:10px; display:flex; align-items:center; justify-content:center; box-shadow:0 6px 14px rgba(0,0,0,0.35); transform:rotate(-45deg);">
-            <div style="transform:rotate(45deg); font-size:18px; color:#fff; font-weight:800;">🏥</div>
-            <span style="position:absolute; top:-9px; right:-9px; background:${badgeBg}; color:#fff; font-size:9px; font-weight:800; padding:2px 5px; border-radius:4px; transform:rotate(45deg); box-shadow:0 2px 4px rgba(0,0,0,0.4);">${badgeText}</span>
-          </div>
-        `,
-        iconSize: [38, 38],
-        iconAnchor: [19, 19]
+        html: `<div style="width:34px;height:34px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:${st.color};border:2.5px solid ${nearest ? '#fde047' : '#fff'};display:flex;align-items:center;justify-content:center;box-shadow:0 5px 12px rgba(0,0,0,.4)"><span style="transform:rotate(45deg);font-size:16px">🏥</span></div>`,
+        iconSize: [34, 34], iconAnchor: [17, 34]
       });
-
-      const marker = L.marker([h.latitude, h.longitude], { icon: customIcon }).addTo(
-        markersLayerRef.current
-      );
-
-      bounds.push([h.latitude, h.longitude]);
-
-      const popupContent = document.createElement('div');
-      popupContent.style.fontFamily = 'Inter, sans-serif';
-      popupContent.style.minWidth = '240px';
-      popupContent.innerHTML = `
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
-          <span style="font-size:10px; font-weight:800; color:${badgeBg}; background:rgba(0,0,0,0.06); padding:2px 6px; border-radius:4px;">${h.category.toUpperCase()}</span>
-          <span style="font-size:11px; font-weight:700; color:${pinColor};">${h.status.toUpperCase()}</span>
-        </div>
-        <h4 style="margin:2px 0 6px; font-size:14px; font-weight:700; color:#0f172a;">${h.name}</h4>
-        <p style="margin:0 0 6px; font-size:12px; color:#64748b;">📍 ${h.location} (${h.city})</p>
-        
-        <div style="display:flex; gap:8px; margin-bottom:8px; background:#f1f5f9; padding:6px 8px; border-radius:6px; font-size:11px;">
-          <div><b>Beds:</b> ${h.availableBeds}/${h.totalBeds}</div>
-          <div><b>ICU:</b> <span style="color:#0284c7; font-weight:700;">${h.icuAvailable}</span></div>
-          <div><b>Tel:</b> ${h.phone}</div>
-        </div>
-
-        <div style="font-size:11px; color:#475569; margin-bottom:8px;">
-          <b>Specialties:</b> ${h.specialties.slice(0, 3).join(', ')}
-        </div>
-
-        <button id="btnSetDest-${h.id}" style="width:100%; padding:6px 10px; background:#0ea5e9; color:#fff; border:none; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">
-          ➔ Calculate Route & Distance
-        </button>
-      `;
-
-      popupContent.querySelector(`#btnSetDest-${h.id}`).addEventListener('click', () => {
-        handleSelectDestination(h);
-      });
-
-      marker.bindPopup(popupContent);
+      const m = L.marker([h.latitude, h.longitude], { icon }).addTo(hospLayer.current);
+      m.on('click', () => selectHospital(h.id));
+      m.bindTooltip(`${h.name}${d ? ` · ${formatDistance(d.distanceM)} · ${formatDuration(d.durationMin)}` : ''}`, { direction: 'top', offset: [0, -30] });
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, userPos]);
 
-    // Auto-fit bounds if hospitals exist
-    if (bounds.length > 0) {
-      if (activeCity === 'All') {
-        map.setView([30.7333, 76.7794], 11);
-      } else {
-        map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
-      }
-    }
-  }, [filteredHospitals, patientOrigin, activeCity]);
-
-  // Handle Route drawing when destinationHospital changes
+  /* ───────── user marker ───────── */
   useEffect(() => {
-    const map = leafletMapRef.current;
-    const L = window.L;
-    if (!map || !L || !routeLayerRef.current) return;
-
-    routeLayerRef.current.clearLayers();
-
-    if (patientOrigin && destinationHospital) {
-      const latlngs = [
-        [patientOrigin.lat, patientOrigin.lng],
-        [destinationHospital.latitude, destinationHospital.longitude]
-      ];
-
-      // Draw glowing ambulance route polyline
-      const polyline = L.polyline(latlngs, {
-        color: '#06b6d4',
-        weight: 5,
-        opacity: 0.85,
-        dashArray: '10, 10',
-        lineCap: 'round'
-      }).addTo(routeLayerRef.current);
-
-      map.fitBounds(polyline.getBounds(), { padding: [50, 50] });
+    const map = mapRef.current;
+    if (!map) return;
+    if (userMarker.current) { userMarker.current.remove(); userMarker.current = null; }
+    if (!userPos || active) return;
+    const icon = L.divIcon({
+      className: 'rb-user-pin',
+      html: `<div class="rb-user-dot"></div>`,
+      iconSize: [22, 22], iconAnchor: [11, 11]
+    });
+    userMarker.current = L.marker([userPos.lat, userPos.lng], { icon, zIndexOffset: 1000 }).addTo(map)
+      .bindTooltip(userPos.manual ? 'Start point (set manually)' : 'You are here');
+    if (userPos.accuracy && userPos.accuracy < 2000 && !userPos.manual) {
+      L.circle([userPos.lat, userPos.lng], { radius: userPos.accuracy, color: '#22c8ff', weight: 1, fillOpacity: 0.08 }).addTo(routeLayer.current);
     }
-  }, [patientOrigin, destinationHospital]);
+  }, [userPos, active]);
 
-  const handleSelectDestination = (hospital) => {
-    dispatch(setDestinationHospital(hospital));
-    dispatch(
-      calculateRouteStats({
-        origin: patientOrigin,
-        destination: hospital
-      })
-    );
-    showToast(
-      `Route calculated to ${hospital.name}: ~${hospital.distanceKm} km`,
-      'success',
-      '🚗'
-    );
+  /* ───────── route drawing ───────── */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !routeLayer.current) return;
+    routeLayer.current.clearLayers();
+    remainingLine.current = null;
+    if (!route) return;
+    L.polyline(route.coords, { color: '#05293f', weight: 10, opacity: 0.9 }).addTo(routeLayer.current);
+    remainingLine.current = L.polyline(route.coords, { color: '#22d3ee', weight: 6, opacity: 0.95 }).addTo(routeLayer.current);
+    if (!active) map.fitBounds(L.polyline(route.coords).getBounds(), { padding: [50, 50] });
+  }, [route, active]);
+
+  // shrink the highlighted line as the vehicle advances + follow it
+  useEffect(() => {
+    if (!active || !route || !nav || !remainingLine.current) return;
+    const pt = pointAtAlong(route, nav.alongM);
+    remainingLine.current.setLatLngs([[pt.lat, pt.lng], ...route.coords.slice(pt.idx + 1)]);
+    mapRef.current?.setView([pt.lat, pt.lng], Math.max(mapRef.current.getZoom(), 16), { animate: true });
+  }, [nav, route, active]);
+
+  // vehicle marker lifecycle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (active && navPos && !vehicleMarker.current) {
+      const icon = L.divIcon({
+        className: 'rb-vehicle', iconSize: [40, 40], iconAnchor: [20, 20],
+        html: `<div style="width:40px;height:40px;border-radius:50%;background:#ef4444;border:3px solid #fff;display:flex;align-items:center;justify-content:center;font-size:20px;box-shadow:0 0 18px rgba(239,68,68,.8)">🚑</div>`
+      });
+      vehicleMarker.current = L.marker([navPos.lat, navPos.lng], { icon, zIndexOffset: 2000 }).addTo(map);
+    }
+    if (!active && vehicleMarker.current) { vehicleMarker.current.remove(); vehicleMarker.current = null; }
+  }, [active, navPos]);
+
+  /* ───────── actions ───────── */
+  async function selectHospital(id) {
+    const h = hospitals.find((x) => x.id === id);
+    if (!h) return;
+    setSelectedId(id);
+    if (!userPos) {
+      showToast('Allow location (or search your place) first so a route can be drawn', 'warning', '📍');
+      mapRef.current?.setView([h.latitude, h.longitude], 14);
+      return;
+    }
+    stop();
+    setRouteLoading(true);
+    const r = await prepare(userPos, { lat: h.latitude, lng: h.longitude });
+    setRouteLoading(false);
+    showToast(`Route ready: ${formatDistance(r.distanceM)} · ${formatDuration(r.durationMin)}`, 'success', '🧭');
+  }
+
+  const bestCardio = () => {
+    setSpecialty('Cardiology');
+    const pool = shown
+      .filter(({ h }) => (h.specialties || []).some((s) => /cardio/i.test(s)) && (h.available_beds > 0))
+      .sort((a, b) => (b.h.icu_beds_available - a.h.icu_beds_available) || ((a.d?.distanceM ?? 1e9) - (b.d?.distanceM ?? 1e9)));
+    if (pool[0]) selectHospital(pool[0].h.id);
+    else showToast('No cardiac capacity open right now', 'warning', '⚠');
   };
 
-  // Suggest best cardio hospital
-  const handleSuggestCardioHospital = () => {
-    dispatch(setMapFilterSpecialty('Cardiology'));
-
-    // Filter cardio with ICU > 0
-    const cardioHospitals = hospitals.filter(
-      (h) =>
-        h.specialties.some((s) => s.toLowerCase().includes('cardio')) &&
-        (h.icuAvailable > 0 || h.availableBeds > 0)
-    );
-
-    if (cardioHospitals.length > 0) {
-      // Sort by available ICU beds or closest
-      cardioHospitals.sort((a, b) => b.icuAvailable - a.icuAvailable || a.distanceKm - b.distanceKm);
-      const best = cardioHospitals[0];
-      handleSelectDestination(best);
-      showToast(
-        `Cardio Emergency Match: ${best.name} (${best.icuAvailable} ICU beds open)`,
-        'success',
-        '❤️'
-      );
-    } else {
-      showToast('No immediate cardio capacity open in selected filter', 'warning', '⚠');
-    }
+  const doPlaceSearch = async (e) => {
+    e.preventDefault();
+    const res = await searchPlace(placeQuery);
+    setPlaceResults(res);
+    if (!res.length) showToast('No place found — try a more specific name', 'warning', '🔎');
   };
+
+  const clearRoute = () => { clear(); setSelectedId(null); };
+
+  const selectedDist = selected ? distances[selected.id] : null;
 
   return (
     <>
+      <style>{`
+        .rb-user-dot{width:22px;height:22px;border-radius:50%;background:#3b82f6;border:3px solid #fff;box-shadow:0 0 0 0 rgba(59,130,246,.7);animation:rbPulse 1.8s infinite}
+        @keyframes rbPulse{0%{box-shadow:0 0 0 0 rgba(59,130,246,.65)}70%{box-shadow:0 0 0 18px rgba(59,130,246,0)}100%{box-shadow:0 0 0 0 rgba(59,130,246,0)}}
+        .rb-map-grid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px}
+        @media(max-width:1100px){.rb-map-grid{grid-template-columns:1fr}}
+      `}</style>
+
       <Topbar
         eyebrow="EMERGENCY GEOSPATIAL MATRIX"
-        title="Live Hospital Map & Route Suggestion"
+        title="Live Hospital Map & Navigation"
         rightContent={
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button
-              type="button"
-              onClick={handleSuggestCardioHospital}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '8px 16px',
-                borderRadius: 8,
-                background: 'linear-gradient(135deg, #ef4444, #dc2626)',
-                border: 'none',
-                color: '#fff',
-                fontWeight: 700,
-                fontSize: 12,
-                cursor: 'pointer',
-                boxShadow: '0 4px 12px rgba(239,68,68,0.3)'
-              }}
-            >
-              <span>❤️</span>
-              <span>Find Best Cardio Hospital</span>
-            </button>
-          </div>
+          <button type="button" onClick={bestCardio} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, background: 'linear-gradient(135deg,#ef4444,#dc2626)', border: 'none', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+            <span>❤️</span><span>Nearest Best Cardio Hospital</span>
+          </button>
         }
       />
 
       <div style={{ padding: '0 28px 28px' }}>
-        {/* City Filter Pills */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: 8,
-            marginBottom: 16
-          }}
-        >
-          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--rb-text-muted)' }}>
-            SELECT REGION / CITY:
-          </span>
-          {['All', 'Chandigarh', 'Mohali', 'Panchkula', 'Zirakpur', 'Delhi NCR'].map(
-            (city) => (
-              <button
-                key={city}
-                type="button"
-                onClick={() => dispatch(setActiveCity(city))}
-                style={{
-                  padding: '6px 14px',
-                  borderRadius: 20,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: '1px solid',
-                  borderColor:
-                    activeCity === city ? 'var(--rb-cyan, #22c8ff)' : 'var(--rb-border, #1e3a5f)',
-                  background:
-                    activeCity === city
-                      ? 'rgba(34, 200, 255, 0.18)'
-                      : 'var(--rb-panel-solid, #0a2133)',
-                  color: activeCity === city ? 'var(--rb-cyan, #22c8ff)' : 'var(--rb-text-muted, #94a3b8)'
-                }}
-              >
-                {city === 'All' ? '🌟 All Cities' : city}
-              </button>
-            )
+        {/* Location status bar */}
+        <div style={{ ...card, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+          <span style={{ fontSize: 22 }}>{userPos ? '📍' : '🛰️'}</span>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+            {userPos ? (
+              <>
+                <div style={{ fontSize: 11, color: 'var(--rb-text-muted)', fontWeight: 700 }}>
+                  {userPos.manual ? 'START POINT (MANUAL)' : `YOUR LIVE LOCATION · ±${Math.round(userPos.accuracy || 0)} m`}
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--rb-text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {userLabel || 'Detecting address…'}
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--rb-text-main)' }}>
+                  {locating ? 'Waiting for location permission…' : 'Location access needed'}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--rb-text-muted)' }}>
+                  {locError || 'Allow location in the browser popup so distances and routes are measured from where you actually are.'}
+                </div>
+              </>
+            )}
+          </div>
+          <button type="button" onClick={locate} disabled={locating} className="btn-hero-primary" style={{ padding: '8px 16px', fontSize: 12 }}>
+            {locating ? 'Locating…' : userPos && !userPos.manual ? '↻ Refresh location' : '📍 Allow location access'}
+          </button>
+          <form onSubmit={doPlaceSearch} style={{ display: 'flex', gap: 6, flex: '1 1 260px' }}>
+            <input value={placeQuery} onChange={(e) => setPlaceQuery(e.target.value)} placeholder="…or type a place / address as start point" style={{ ...field, flex: 1 }} />
+            <button type="submit" className="btn-hero-secondary" style={{ padding: '8px 12px', fontSize: 12 }}>Search</button>
+          </form>
+          {placeResults.length > 0 && (
+            <div style={{ flexBasis: '100%', display: 'grid', gap: 4 }}>
+              {placeResults.map((r) => (
+                <button key={r.label} type="button" onClick={() => { setManualOrigin(r.lat, r.lng, r.label.split(',').slice(0, 3).join(',')); setPlaceResults([]); setPlaceQuery(''); }}
+                  style={{ textAlign: 'left', padding: '6px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid var(--rb-border)', color: 'var(--rb-text-main)', fontSize: 12, cursor: 'pointer' }}>
+                  📌 {r.label}
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
-        {/* Secondary Filter Bar */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 12,
-            alignItems: 'center',
-            marginBottom: 16,
-            background: 'var(--rb-panel-solid, #0a2133)',
-            padding: '12px 16px',
-            borderRadius: 12,
-            border: '1px solid var(--rb-border, #1e3a5f)'
-          }}
-        >
-          <input
-            type="text"
-            placeholder="Search hospital name, location, or specialty..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{
-              flex: '1 1 240px',
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--rb-border)',
-              background: 'rgba(0,0,0,0.2)',
-              color: 'var(--rb-text-main, #fff)',
-              fontSize: 13
-            }}
-          />
-
-          <select
-            value={mapFilterCategory}
-            onChange={(e) => dispatch(setMapFilterCategory(e.target.value))}
-            style={{
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--rb-border)',
-              background: 'rgba(0,0,0,0.2)',
-              color: 'var(--rb-text-main, #fff)',
-              fontSize: 13
-            }}
-          >
-            <option value="All">All Facility Types (Govt & Private)</option>
-            <option value="Government">🏛️ Government Hospitals Only</option>
-            <option value="Private">🏥 Private Hospitals</option>
+        {/* Filters */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+          {cities.map((c) => (
+            <button key={c} type="button" onClick={() => setCity(c)}
+              style={{ padding: '6px 14px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer', border: '1px solid', borderColor: city === c ? 'var(--rb-cyan)' : 'var(--rb-border)', background: city === c ? 'rgba(34,200,255,0.18)' : 'var(--rb-panel-solid)', color: city === c ? 'var(--rb-cyan)' : 'var(--rb-text-muted)' }}>
+              {c === 'All' ? '🌟 All Cities' : c}
+            </button>
+          ))}
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search hospital / specialty…" style={{ ...field, flex: '1 1 200px' }} />
+          <select value={category} onChange={(e) => setCategory(e.target.value)} style={field}>
+            <option value="All">Govt + Private</option><option value="Government">🏛️ Government</option><option value="Private">🏥 Private</option>
           </select>
-
-          <select
-            value={mapFilterSpecialty}
-            onChange={(e) => dispatch(setMapFilterSpecialty(e.target.value))}
-            style={{
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--rb-border)',
-              background: 'rgba(0,0,0,0.2)',
-              color: 'var(--rb-text-main, #fff)',
-              fontSize: 13
-            }}
-          >
-            <option value="All">All Medical Specialties</option>
-            <option value="Cardiology">❤️ Cardiology & Heart Emergency</option>
-            <option value="Trauma">🚨 Trauma & Critical Care</option>
-            <option value="Neurology">🧠 Neurology & Stroke Unit</option>
-            <option value="Pediatrics">👶 Pediatrics</option>
-            <option value="Burn Unit">🔥 Burn Unit</option>
+          <select value={specialty} onChange={(e) => setSpecialty(e.target.value)} style={field}>
+            <option value="All">All specialties</option><option>Cardiology</option><option>Trauma</option><option>Neurology</option><option>Paediatrics</option><option>Burn</option><option>Oncology</option>
           </select>
         </div>
 
-        {/* Map and Route Card Grid */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 18 }}>
-          {/* Main Leaflet Map Viewport */}
-          <div
-            style={{
-              position: 'relative',
-              height: 580,
-              borderRadius: 14,
-              overflow: 'hidden',
-              border: '1px solid var(--rb-border, #1e3a5f)',
-              boxShadow: '0 8px 30px rgba(0,0,0,0.45)'
-            }}
-          >
-            <div ref={mapContainerRef} style={{ width: '100%', height: '100%' }} />
-
-            {/* Floating Map Legend */}
-            <div
-              style={{
-                position: 'absolute',
-                top: 14,
-                right: 14,
-                zIndex: 1000,
-                background: 'rgba(6, 24, 38, 0.88)',
-                backdropFilter: 'blur(8px)',
-                border: '1px solid var(--rb-border, #1e3a5f)',
-                borderRadius: 10,
-                padding: '10px 14px',
-                fontSize: 11,
-                color: 'var(--rb-text-main, #fff)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#10b981' }} />
-                <span>Available Beds</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#f59e0b' }} />
-                <span>Limited Capacity</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#ef4444' }} />
-                <span>Ward/ICU Full</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ background: '#0284c7', padding: '1px 4px', borderRadius: 3, fontSize: 9, fontWeight: 800 }}>GOVT</span>
-                <span>Government Facility</span>
-              </div>
+        <div className="rb-map-grid">
+          <div style={{ position: 'relative', height: 640, borderRadius: 14, overflow: 'hidden', border: '1px solid var(--rb-border)', boxShadow: '0 8px 30px rgba(0,0,0,0.45)' }}>
+            <div ref={mapEl} style={{ width: '100%', height: '100%' }} />
+            <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 1000, background: 'rgba(6,24,38,0.88)', border: '1px solid var(--rb-border)', borderRadius: 10, padding: '8px 12px', fontSize: 11, color: '#fff', display: 'grid', gap: 5 }}>
+              {[['#10b981', 'Beds available'], ['#f59e0b', 'Limited'], ['#ef4444', 'Full']].map(([c, t]) => (
+                <div key={t} style={{ display: 'flex', gap: 6, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: '50%', background: c }} />{t}</div>
+              ))}
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: '50%', background: '#3b82f6' }} />You</div>
             </div>
+            {routeLoading && <div style={{ position: 'absolute', inset: 0, zIndex: 1001, display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,0.35)', color: '#fff', fontWeight: 700 }}>Calculating best road route…</div>}
           </div>
 
-          {/* Route Distance Suggester & Facility List Sidebar */}
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 14,
-              height: 580,
-              overflowY: 'auto'
-            }}
-          >
-            {/* Transit Route Estimator Box */}
-            <div
-              style={{
-                padding: 16,
-                borderRadius: 12,
-                background: 'var(--rb-panel-solid, #0a2133)',
-                border: '1px solid var(--rb-border, #1e3a5f)'
-              }}
-            >
-              <h4 style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--rb-cyan, #22c8ff)' }}>
-                🚑 Transit & Distance Estimator
-              </h4>
-              <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--rb-text-muted)' }}>
-                Calculates real-world road transit corridors using Haversine & urban telemetry factors.
-              </p>
-
-              {routeStats.distanceKm ? (
-                <div
-                  style={{
-                    padding: 12,
-                    borderRadius: 8,
-                    background: 'rgba(34,200,255,0.08)',
-                    border: '1px solid rgba(34,200,255,0.25)'
-                  }}
-                >
-                  <div style={{ fontSize: 11, color: 'var(--rb-text-muted)' }}>Target Corridor</div>
-                  <strong style={{ display: 'block', fontSize: 13, color: 'var(--rb-text-main)', margin: '2px 0 8px' }}>
-                    {destinationHospital?.name}
-                  </strong>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--rb-border)', paddingTop: 8 }}>
-                    <div>
-                      <small style={{ color: 'var(--rb-text-muted)', fontSize: 11 }}>Est Distance</small>
-                      <b style={{ display: 'block', fontSize: 16, color: 'var(--rb-teal, #14e4b8)' }}>
-                        {routeStats.distanceKm} km
-                      </b>
-                    </div>
-                    <div>
-                      <small style={{ color: 'var(--rb-text-muted)', fontSize: 11 }}>Ambulance ETA</small>
-                      <b style={{ display: 'block', fontSize: 16, color: 'var(--rb-cyan, #22c8ff)' }}>
-                        ~{routeStats.durationMins} mins
-                      </b>
-                    </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, height: 640, overflowY: 'auto' }}>
+            {/* Route / navigation card */}
+            <div style={card}>
+              <h4 style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--rb-cyan)' }}>🧭 Route &amp; Navigation</h4>
+              {active && route ? (
+                <TurnByTurnPanel route={route} nav={nav} voiceOn={voiceOn} onToggleVoice={() => setVoiceOn((v) => !v)} onStop={stop} />
+              ) : route && selected ? (
+                <div style={{ display: 'grid', gap: 10 }}>
+                  <div>
+                    <small style={{ color: 'var(--rb-text-muted)' }}>FROM {userLabel ? `· ${userLabel.split(',')[0]}` : ''}</small>
+                    <strong style={{ display: 'block', fontSize: 13, color: 'var(--rb-text-main)' }}>➔ {selected.name}</strong>
                   </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8 }}>
+                    {[['Distance', formatDistance(route.distanceM)], ['Ambulance ETA', formatDuration(route.durationMin)], ['Arrive by', etaClock(route.durationMin)]].map(([k, v]) => (
+                      <div key={k} style={{ padding: '8px 6px', textAlign: 'center', borderRadius: 10, background: 'rgba(34,200,255,0.08)', border: '1px solid rgba(34,200,255,0.25)' }}>
+                        <small style={{ fontSize: 10, color: 'var(--rb-text-muted)' }}>{k}</small>
+                        <b style={{ display: 'block', fontSize: 15, color: 'var(--rb-teal)' }}>{v}</b>
+                      </div>
+                    ))}
+                  </div>
+                  <small style={{ color: 'var(--rb-text-muted)' }}>Source: {route.source}</small>
+                  <button type="button" className="btn-hero-primary" style={{ padding: '10px', fontSize: 13 }} onClick={() => start({ simulate: false })}>
+                    ▶ Start navigation (live GPS)
+                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <select value={demoSpeed} onChange={(e) => setDemoSpeed(Number(e.target.value))} style={{ ...field, flex: 1, padding: '6px 8px', fontSize: 12 }}>
+                      <option value={1}>Demo 1× speed</option><option value={5}>Demo 5×</option><option value={10}>Demo 10×</option><option value={30}>Demo 30×</option>
+                    </select>
+                    <button type="button" className="btn-hero-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => start({ simulate: true, multiplier: demoSpeed })}>
+                      🎬 Demo drive
+                    </button>
+                  </div>
+                  <details style={{ fontSize: 12, color: 'var(--rb-text-main)' }}>
+                    <summary style={{ cursor: 'pointer', color: 'var(--rb-text-muted)' }}>All {route.steps.length} directions</summary>
+                    <ol style={{ margin: '8px 0 0', paddingLeft: 18, display: 'grid', gap: 4 }}>
+                      {route.steps.map((s, i) => (<li key={i}>{s.instruction} <span style={{ color: 'var(--rb-text-muted)' }}>· {formatDistance(s.distanceM)}</span></li>))}
+                    </ol>
+                  </details>
+                  <button type="button" onClick={clearRoute} style={{ background: 'transparent', border: 'none', color: 'var(--rb-text-muted)', cursor: 'pointer', fontSize: 12 }}>✕ Clear route</button>
                 </div>
               ) : (
                 <div style={{ padding: 10, textAlign: 'center', background: 'rgba(0,0,0,0.15)', borderRadius: 8, fontSize: 12, color: 'var(--rb-text-muted)' }}>
-                  Click any hospital marker on the map to estimate route & driving distance.
+                  {userPos ? 'Pick any hospital (marker or list) to draw the road route with live turn-by-turn directions.' : 'Allow location access or search your place, then pick a hospital.'}
                 </div>
               )}
+              {navError && <div style={{ marginTop: 8, color: '#f87171', fontSize: 12 }}>⚠ {navError}</div>}
             </div>
 
-            {/* List of Hospitals in Scope */}
-            <div
-              style={{
-                padding: 14,
-                borderRadius: 12,
-                background: 'var(--rb-panel-solid, #0a2133)',
-                border: '1px solid var(--rb-border, #1e3a5f)',
-                flex: 1,
-                overflowY: 'auto'
-              }}
-            >
+            {/* Hospital list */}
+            <div style={{ ...card, flex: 1, minHeight: 200, overflowY: 'auto' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--rb-text-muted)' }}>
-                  HOSPITALS ({filteredHospitals.length})
+                  {userPos ? 'NEAREST FIRST · ROAD DISTANCE' : 'HOSPITALS'} ({shown.length})
                 </span>
-                <span style={{ fontSize: 11, color: 'var(--rb-teal)' }}>
-                  {filteredHospitals.filter((h) => h.category === 'Government').length} Govt
-                </span>
+                {loadingDist && <span style={{ fontSize: 11, color: 'var(--rb-cyan)' }}>measuring…</span>}
               </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {filteredHospitals.map((h) => {
-                  const isSelected = destinationHospital?.id === h.id;
-                  const isGovt = h.category === 'Government';
+              <div style={{ display: 'grid', gap: 10 }}>
+                {shown.map(({ h, d }, i) => {
+                  const st = statusOf(h);
+                  const isSel = selectedId === h.id;
                   return (
-                    <div
-                      key={h.id}
-                      onClick={() => handleSelectDestination(h)}
-                      style={{
-                        padding: 10,
-                        borderRadius: 8,
-                        cursor: 'pointer',
-                        background: isSelected
-                          ? 'rgba(34, 200, 255, 0.15)'
-                          : 'rgba(255, 255, 255, 0.03)',
-                        border: isSelected
-                          ? '1px solid var(--rb-cyan)'
-                          : '1px solid var(--rb-border)',
-                        transition: 'all 0.2s'
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>
-                          {h.name}
-                        </span>
-                        {isGovt && (
-                          <span style={{ fontSize: 9, fontWeight: 800, background: '#0284c7', color: '#fff', padding: '1px 5px', borderRadius: 4 }}>
-                            GOVT
-                          </span>
-                        )}
+                    <div key={h.id} onClick={() => selectHospital(h.id)}
+                      style={{ padding: 10, borderRadius: 8, cursor: 'pointer', background: isSel ? 'rgba(34,200,255,0.15)' : 'rgba(255,255,255,0.03)', border: isSel ? '1px solid var(--rb-cyan)' : '1px solid var(--rb-border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--rb-text-main)' }}>{userPos && d && i === 0 ? '⭐ ' : ''}{h.name}</span>
+                        {h.category === 'Government' && <span style={{ fontSize: 9, fontWeight: 800, background: '#0284c7', color: '#fff', padding: '1px 5px', borderRadius: 4, height: 'fit-content' }}>GOVT</span>}
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--rb-text-muted)', margin: '3px 0' }}>
-                        📍 {h.city} · {h.distanceKm} km
+                      <div style={{ fontSize: 12, margin: '4px 0', color: d ? 'var(--rb-teal)' : 'var(--rb-text-muted)', fontWeight: 700 }}>
+                        {d ? `🚗 ${formatDistance(d.distanceM)} · ${formatDuration(d.durationMin)}${d.source === 'estimate' ? ' (est.)' : ''}` : userPos ? 'calculating…' : '📍 enable location to see distance'}
+                        <span style={{ color: 'var(--rb-text-muted)', fontWeight: 400 }}> · {h.city}</span>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
-                        <span style={{ color: h.availableBeds > 0 ? 'var(--rb-green)' : 'var(--rb-red)' }}>
-                          Beds: {h.availableBeds}/{h.totalBeds}
-                        </span>
-                        <span style={{ color: h.icuAvailable > 0 ? 'var(--rb-cyan)' : 'var(--rb-red)' }}>
-                          ICU: {h.icuAvailable}
-                        </span>
+                        <span style={{ color: st.color }}>● {st.label} · Beds {h.available_beds}/{h.total_beds}</span>
+                        <span style={{ color: h.icu_beds_available > 0 ? 'var(--rb-cyan)' : '#ef4444' }}>ICU {h.icu_beds_available}</span>
                       </div>
                     </div>
                   );
                 })}
+                {shown.length === 0 && <div style={{ color: 'var(--rb-text-muted)', fontSize: 12 }}>No hospitals match these filters.</div>}
               </div>
             </div>
           </div>

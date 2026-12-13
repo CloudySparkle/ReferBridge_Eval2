@@ -8,6 +8,20 @@ export default function Sidebar() {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'dark');
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      const saved = localStorage.getItem('referbridge_sidebar_collapsed');
+      if (saved !== null) return saved === '1';
+    } catch { /* ignore */ }
+    return typeof window !== 'undefined' && window.innerWidth <= 768;
+  });
+
+  // sidebar-collapse.css styles everything off the body.sidebar-collapsed class
+  useEffect(() => {
+    document.body.classList.toggle('sidebar-collapsed', collapsed);
+    try { localStorage.setItem('referbridge_sidebar_collapsed', collapsed ? '1' : '0'); } catch { /* ignore */ }
+    return () => document.body.classList.remove('sidebar-collapsed');
+  }, [collapsed]);
 
   useEffect(() => {
     if (theme === 'light') {
@@ -31,6 +45,17 @@ export default function Sidebar() {
   };
 
   return (
+    <>
+    <button
+      type="button"
+      className="sidebar-collapse-toggle"
+      data-state={collapsed ? 'closed' : 'open'}
+      aria-label={collapsed ? 'Expand sidebar navigation' : 'Collapse sidebar navigation'}
+      title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+      onClick={() => setCollapsed((c) => !c)}
+    >
+      <span>{collapsed ? '\u203A' : '\u2039'}</span>
+    </button>
     <aside className="sidebar">
       <NavLink to="/dashboard" className="brand">
         <img src="assets/referbridge-icon.png" alt="ReferBridge icon" className="brand-logo-img" />
@@ -40,12 +65,16 @@ export default function Sidebar() {
         </span>
       </NavLink>
 
-      <nav>
-        {/* Legacy Home landing hub */}
-        <a href="home.html" className="nav-link" data-tooltip="Home">
+      <nav onClick={(e) => { if (window.innerWidth <= 768 && e.target.closest('a')) setCollapsed(true); }}>
+        {/* Migrated React Home Hub */}
+        <NavLink
+          to="/home"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Home"
+        >
           <span className="nav-icon">🏠</span>
           <span>Home</span>
-        </a>
+        </NavLink>
 
         {/* Migrated React Dashboard */}
         <NavLink
@@ -97,21 +126,45 @@ export default function Sidebar() {
           <span>Incoming Requests</span>
         </NavLink>
 
-        {/* Legacy sub-pages */}
-        <a href="beds.html" className="nav-link" data-tooltip="Bed Management">
+        {/* Live Transfer Tracking */}
+        <NavLink
+          to="/transfers"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Transfer Tracking"
+        >
+          <span className="nav-icon">🔄</span>
+          <span>Transfer Tracking</span>
+        </NavLink>
+
+        {/* Migrated React Bed Management */}
+        <NavLink
+          to="/beds"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Bed Management"
+        >
           <span className="nav-icon">🛏️</span>
           <span>Bed Management</span>
-        </a>
+        </NavLink>
 
-        <a href="profile.html" className="nav-link" data-tooltip="Hospital Profile">
+        {/* Migrated React Hospital Profile */}
+        <NavLink
+          to="/profile"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Hospital Profile"
+        >
           <span className="nav-icon">🏥</span>
           <span>Hospital Profile</span>
-        </a>
+        </NavLink>
 
-        <a href="analytics.html" className="nav-link" data-tooltip="Analytics">
+        {/* Migrated React Analytics */}
+        <NavLink
+          to="/analytics"
+          className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+          data-tooltip="Analytics"
+        >
           <span className="nav-icon">📈</span>
           <span>Analytics</span>
-        </a>
+        </NavLink>
       </nav>
 
       <div className="side-bottom">
@@ -138,5 +191,6 @@ export default function Sidebar() {
         </button>
       </div>
     </aside>
+    </>
   );
 }

@@ -5,6 +5,7 @@ import { referralService } from '../services/referralService';
 import { hospitalService } from '../services/hospitalService';
 import { patientService } from '../services/patientService';
 import { useToast } from '../context/ToastContext';
+import SmartHospitalMatcher from '../components/hospital/SmartHospitalMatcher';
 
 export default function ReferralRequests() {
   const { showToast } = useToast();
@@ -27,6 +28,7 @@ export default function ReferralRequests() {
   const [rerouteSelectedHospId, setRerouteSelectedHospId] = useState('');
   const [rerouteReasonText, setRerouteReasonText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [showAiMatcher, setShowAiMatcher] = useState(true);
 
   // New Referral Form
   const [newReferral, setNewReferral] = useState({
@@ -714,9 +716,18 @@ export default function ReferralRequests() {
                 </div>
 
                 <div style={{ marginBottom: 14 }}>
-                  <label style={{ display: 'block', fontSize: 12, color: 'var(--rb-text-muted)', marginBottom: 4 }}>
-                    Destination Partner Hospital *
-                  </label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label style={{ fontSize: 12, color: 'var(--rb-text-muted)' }}>
+                      Destination Partner Hospital *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowAiMatcher((v) => !v)}
+                      style={{ background: 'transparent', border: 'none', color: '#22c8ff', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}
+                    >
+                      {showAiMatcher ? 'Hide AI Matcher ▲' : '🤖 AI Smart Match ▼'}
+                    </button>
+                  </div>
                   <select
                     value={newReferral.receiving_hospital_id}
                     onChange={(e) => setNewReferral({ ...newReferral, receiving_hospital_id: e.target.value })}
@@ -738,6 +749,17 @@ export default function ReferralRequests() {
                       </option>
                     ))}
                   </select>
+
+                  {showAiMatcher && (
+                    <SmartHospitalMatcher
+                      initialSpecialty={newReferral.referral_reason}
+                      initialUrgency={newReferral.urgency}
+                      onSelectHospital={(h) => {
+                        setNewReferral((prev) => ({ ...prev, receiving_hospital_id: h.id }));
+                        showToast(`Selected ${h.name} via AI Smart Match`, 'success', '🤖');
+                      }}
+                    />
+                  )}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 14 }}>

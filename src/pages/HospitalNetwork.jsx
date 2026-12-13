@@ -131,62 +131,6 @@ export default function HospitalNetwork() {
       });
   }, []);
 
-  // Update map markers when filteredHospitals change
-  useEffect(() => {
-    if (!googleMapsReady || !googleMapInstance.current || !window.google) return;
-
-    // Clear old markers
-    markersRef.current.forEach((m) => m.setMap(null));
-    markersRef.current = [];
-
-    filteredHospitals.forEach((h) => {
-      if (!h.latitude || !h.longitude) return;
-
-      const isGov = h.category === 'Government';
-      const isAvailable = (h.available_beds || 0) > 0;
-
-      // Government hospitals use a square/diamond symbol with teal color; Private use circle with cyan/amber
-      const marker = new window.google.maps.Marker({
-        position: { lat: Number(h.latitude), lng: Number(h.longitude) },
-        map: googleMapInstance.current,
-        title: `${h.name} (${h.category || 'Hospital'})`,
-        icon: {
-          path: isGov ? window.google.maps.SymbolPath.FORWARD_CLOSED_ARROW : window.google.maps.SymbolPath.CIRCLE,
-          scale: isGov ? 7 : 8,
-          fillColor: isGov ? (isAvailable ? '#14e4b8' : '#0d9488') : (isAvailable ? '#22c8ff' : '#f59e0b'),
-          fillOpacity: 1,
-          strokeColor: '#ffffff',
-          strokeWeight: 2,
-          rotation: isGov ? 0 : 0
-        }
-      });
-
-      const infoContent = `
-        <div style="color:#061826; padding:8px; font-family:sans-serif; max-width:240px;">
-          <div style="font-size:10px; font-weight:700; color:${isGov ? '#0d9488' : '#0284c7'}; text-transform:uppercase;">
-            ${isGov ? '🏛 Government Facility' : '🏥 Private Facility'} · ${h.city || 'Tricity'}
-          </div>
-          <strong style="font-size:14px; display:block; margin:2px 0 4px;">${h.name}</strong>
-          <span style="font-size:11px; color:#555; display:block; margin-bottom:6px;">${h.address}</span>
-          <div style="padding:4px 6px; background:#f1f5f9; border-radius:4px; font-size:11px; margin-bottom:6px;">
-            <b>Available:</b> <span style="color:${isAvailable ? '#16a34a' : '#dc2626'}; font-weight:700;">${h.available_beds} beds</span> · <b>ICU:</b> ${h.icu_beds_available}
-            ${h.emergency_services ? ' · <span style="color:#dc2626; font-weight:700;">🆘 Emergency</span>' : ''}
-          </div>
-          <div style="font-size:11px; color:#475569;">
-            <b>Specialties:</b> ${Array.isArray(h.specialties) ? h.specialties.join(', ') : (h.specialties || 'General')}
-          </div>
-          ${h.phone ? `<div style="font-size:11px; color:#0284c7; margin-top:4px;">📞 ${h.phone}</div>` : ''}
-        </div>
-      `;
-
-      const infoWindow = new window.google.maps.InfoWindow({ content: infoContent });
-      marker.addListener('click', () => {
-        infoWindow.open(googleMapInstance.current, marker);
-      });
-
-      markersRef.current.push(marker);
-    });
-  }, [filteredHospitals, googleMapsReady]);
 
   // Unique specialties for filter
   const allSpecialties = useMemo(() => {
@@ -271,6 +215,63 @@ export default function HospitalNetwork() {
   );
 
   // Handle Form Change
+  // Update map markers when filteredHospitals change
+  useEffect(() => {
+    if (!googleMapsReady || !googleMapInstance.current || !window.google) return;
+
+    // Clear old markers
+    markersRef.current.forEach((m) => m.setMap(null));
+    markersRef.current = [];
+
+    filteredHospitals.forEach((h) => {
+      if (!h.latitude || !h.longitude) return;
+
+      const isGov = h.category === 'Government';
+      const isAvailable = (h.available_beds || 0) > 0;
+
+      // Government hospitals use a square/diamond symbol with teal color; Private use circle with cyan/amber
+      const marker = new window.google.maps.Marker({
+        position: { lat: Number(h.latitude), lng: Number(h.longitude) },
+        map: googleMapInstance.current,
+        title: `${h.name} (${h.category || 'Hospital'})`,
+        icon: {
+          path: isGov ? window.google.maps.SymbolPath.FORWARD_CLOSED_ARROW : window.google.maps.SymbolPath.CIRCLE,
+          scale: isGov ? 7 : 8,
+          fillColor: isGov ? (isAvailable ? '#14e4b8' : '#0d9488') : (isAvailable ? '#22c8ff' : '#f59e0b'),
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 2,
+          rotation: isGov ? 0 : 0
+        }
+      });
+
+      const infoContent = `
+        <div style="color:#061826; padding:8px; font-family:sans-serif; max-width:240px;">
+          <div style="font-size:10px; font-weight:700; color:${isGov ? '#0d9488' : '#0284c7'}; text-transform:uppercase;">
+            ${isGov ? '🏛 Government Facility' : '🏥 Private Facility'} · ${h.city || 'Tricity'}
+          </div>
+          <strong style="font-size:14px; display:block; margin:2px 0 4px;">${h.name}</strong>
+          <span style="font-size:11px; color:#555; display:block; margin-bottom:6px;">${h.address}</span>
+          <div style="padding:4px 6px; background:#f1f5f9; border-radius:4px; font-size:11px; margin-bottom:6px;">
+            <b>Available:</b> <span style="color:${isAvailable ? '#16a34a' : '#dc2626'}; font-weight:700;">${h.available_beds} beds</span> · <b>ICU:</b> ${h.icu_beds_available}
+            ${h.emergency_services ? ' · <span style="color:#dc2626; font-weight:700;">🆘 Emergency</span>' : ''}
+          </div>
+          <div style="font-size:11px; color:#475569;">
+            <b>Specialties:</b> ${Array.isArray(h.specialties) ? h.specialties.join(', ') : (h.specialties || 'General')}
+          </div>
+          ${h.phone ? `<div style="font-size:11px; color:#0284c7; margin-top:4px;">📞 ${h.phone}</div>` : ''}
+        </div>
+      `;
+
+      const infoWindow = new window.google.maps.InfoWindow({ content: infoContent });
+      marker.addListener('click', () => {
+        infoWindow.open(googleMapInstance.current, marker);
+      });
+
+      markersRef.current.push(marker);
+    });
+  }, [filteredHospitals, googleMapsReady]);
+
   const handleFormChange = (e) => {
     const { name, value } = e.target;
     setHospitalForm((prev) => ({ ...prev, [name]: value }));

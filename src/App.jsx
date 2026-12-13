@@ -7,11 +7,17 @@ import { ToastProvider } from './context/ToastContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import AppLayout from './components/layout/AppLayout';
 import Login from './pages/Login';
+import Signup from './pages/Signup';
+import Home from './pages/Home';
 import Dashboard from './pages/Dashboard';
 import HospitalNetwork from './pages/HospitalNetwork';
+import HospitalMap from './pages/HospitalMap';
+import BedManagement from './pages/BedManagement';
 import PatientRecords from './pages/PatientRecords';
 import ReferralRequests from './pages/ReferralRequests';
-import HospitalMap from './pages/HospitalMap';
+import HospitalProfile from './pages/HospitalProfile';
+import Analytics from './pages/Analytics';
+import TransferTracking from './pages/TransferTracking';
 
 export default function App() {
   return (
@@ -20,28 +26,29 @@ export default function App() {
         <AuthProvider>
           <HashRouter>
             <Routes>
-              {/* Public Login & Register Route */}
+              {/* Public Login & Register Routes */}
               <Route path="/login" element={<Login />} />
+              <Route path="/signup" element={<Signup />} />
 
-              {/* Protected Application Routes */}
-              <Route
-                path="/"
-                element={
-                  <ProtectedRoute>
-                    <AppLayout />
-                  </ProtectedRoute>
-                }
-              >
-                <Route index element={<Navigate to="/dashboard" replace />} />
-                <Route path="dashboard" element={<Dashboard />} />
-                <Route path="network" element={<HospitalNetwork />} />
-                <Route path="map" element={<HospitalMap />} />
-                <Route path="patients" element={<PatientRecords />} />
-                <Route path="requests" element={<ReferralRequests />} />
+              {/* App shell. Home (earth background) is the public landing page; every other page is protected. */}
+              <Route path="/" element={<AppLayout />}>
+                <Route index element={<Navigate to="/home" replace />} />
+                <Route path="home" element={<Home />} />
+                <Route path="dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+                <Route path="network" element={<ProtectedRoute><HospitalNetwork /></ProtectedRoute>} />
+                <Route path="map" element={<ProtectedRoute><HospitalMap /></ProtectedRoute>} />
+                <Route path="beds" element={<ProtectedRoute><BedManagement /></ProtectedRoute>} />
+                <Route path="patients" element={<ProtectedRoute><PatientRecords /></ProtectedRoute>} />
+                <Route path="requests" element={<ProtectedRoute><ReferralRequests /></ProtectedRoute>} />
+                <Route path="transfers" element={<ProtectedRoute><TransferTracking /></ProtectedRoute>} />
+
+
+                <Route path="profile" element={<ProtectedRoute><HospitalProfile /></ProtectedRoute>} />
+                <Route path="analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
               </Route>
 
               {/* Catch-all */}
-              <Route path="*" element={<Navigate to="/dashboard" replace />} />
+              <Route path="*" element={<Navigate to="/home" replace />} />
             </Routes>
           </HashRouter>
         </AuthProvider>

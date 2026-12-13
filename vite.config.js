@@ -12,16 +12,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
-        main: resolve(__dirname, 'index.html'),
-        home: resolve(__dirname, 'home.html'),
-        dashboard_legacy: resolve(__dirname, 'dashboard.html'),
-        network_legacy: resolve(__dirname, 'network.html'),
-        requests_legacy: resolve(__dirname, 'requests.html'),
-        beds_legacy: resolve(__dirname, 'beds.html'),
-        profile_legacy: resolve(__dirname, 'profile.html'),
-        analytics_legacy: resolve(__dirname, 'analytics.html'),
-        signup_legacy: resolve(__dirname, 'signup.html'),
-        map: resolve(__dirname, 'map.html')
+        main: resolve(__dirname, 'index.html')
       }
     }
   }

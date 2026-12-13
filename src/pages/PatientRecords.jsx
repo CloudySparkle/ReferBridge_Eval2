@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Topbar from '../components/layout/Topbar';
 import { patientService } from '../services/patientService';
 import { useToast } from '../context/ToastContext';
+import PatientHandoffModal from '../components/patients/PatientHandoffModal';
 
 export default function PatientRecords() {
   const { showToast } = useToast();
@@ -22,6 +23,7 @@ export default function PatientRecords() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingPatient, setEditingPatient] = useState(null);
   const [selectedPatientDossier, setSelectedPatientDossier] = useState(null);
+  const [handoffPatient, setHandoffPatient] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Form State
@@ -327,6 +329,21 @@ export default function PatientRecords() {
                           </button>
                           <button
                             type="button"
+                            onClick={() => setHandoffPatient(p)}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: 6,
+                              border: '1px solid rgba(20, 228, 184, 0.35)',
+                              background: 'rgba(20, 228, 184, 0.08)',
+                              color: '#14e4b8',
+                              fontSize: 12,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Handoff
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleOpenEdit(p)}
                             style={{
                               padding: '5px 10px',
@@ -406,6 +423,10 @@ export default function PatientRecords() {
         )}
 
         {/* Patient Dossier Modal */}
+        {handoffPatient && (
+          <PatientHandoffModal patient={handoffPatient} onClose={() => setHandoffPatient(null)} />
+        )}
+
         {selectedPatientDossier && (
           <div
             style={{

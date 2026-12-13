@@ -31,7 +31,7 @@ export default function Login() {
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
 
-  const from = location.state?.from?.pathname || '/dashboard';
+  const from = location.state?.from?.pathname || '/home';
 
   /* ── Validation for Login ─────────────────────────────────────────── */
   const validateLogin = () => {
